@@ -777,93 +777,81 @@ header('Content-Type: text/html; charset=utf-8');
         updateMassSaveButton();
         
         // Функция для обновления одной ставки (вынесена для переиспользования)
-        function updateSingleBid(row, onSuccess, onError, maxBidLimit = null) {
-            const keywordId = parseInt(row.querySelector('td').textContent) || 0;
+        /**
+         * Вычисляет bid-значение из состояния строки без отправки запроса.
+         * Возвращает {keywordId, value, keywordText} или null если данных нет.
+         */
+        function collectBidFromRow(row, maxBidLimit = null) {
+            const keywordId    = parseInt(row.querySelector('td').textContent) || 0;
             const percentInput = row.querySelector('.input-percent');
-            const bidInput = row.querySelector('.input-bid');
-            
+            const bidInput     = row.querySelector('.input-bid');
+            const keywordText  = row.querySelector('.btn-auction')?.getAttribute('data-keyword-text') || '';
+
             const dirtyPercent = row.dataset.dirtyPercent === '1';
-            const dirtyBid = row.dataset.dirtyBid === '1';
-            
-            let mode = null;
+            const dirtyBid     = row.dataset.dirtyBid     === '1';
+
             let value = null;
-            
-            // Если изменен процент трафика, но в поле "Ставка" уже есть значение (установленное с учетом макс. ставки),
-            // используем это значение вместо пересчета из массива
+
             if (dirtyPercent && percentInput && percentInput.value !== '') {
-                const bidValue = bidInput ? parseFloat(bidInput.value) : null;
+                const bidValue    = bidInput ? parseFloat(bidInput.value) : null;
                 const bidOriginal = bidInput ? parseFloat(bidInput.getAttribute('data-original') || '0') : 0;
-                
-                // Если ставка была изменена (отличается от оригинальной), используем её
-                // Это означает, что она была установлена с учетом максимальной ставки при массовом применении
+
                 if (bidValue !== null && !isNaN(bidValue) && bidValue > 0 && bidValue !== bidOriginal) {
-                    mode = 'bid';
                     value = bidValue;
                 } else {
-                    // Иначе находим ставку из массива auction_bids
                     const trafficAuctionJson = row.getAttribute('data-traffic-auction');
                     if (trafficAuctionJson) {
                         try {
                             const trafficAuction = JSON.parse(trafficAuctionJson);
-                            const targetPercent  = parseFloat(percentInput.value);
-                            const foundBid       = findBidForTraffic(trafficAuction, targetPercent);
-
+                            const foundBid = findBidForTraffic(trafficAuction, parseFloat(percentInput.value));
                             if (foundBid !== null && foundBid > 0) {
                                 value = (maxBidLimit !== null && maxBidLimit > 0 && foundBid > maxBidLimit)
                                     ? maxBidLimit
                                     : foundBid;
-                                mode = 'bid';
-                                if (bidInput) {
-                                    bidInput.value = String(value.toFixed(2));
-                                }
-                            } else {
-                                if (onError) onError('Не удалось найти ставку для ' + targetPercent + '% трафика');
-                                return;
+                                if (bidInput) bidInput.value = String(value.toFixed(2));
                             }
-                        } catch (e) {
-                            if (onError) onError('Ошибка парсинга данных аукциона');
-                            return;
-                        }
-                    } else {
-                        if (onError) onError('Нет данных аукциона для этого ключа');
-                        return;
+                        } catch (e) { /* ignore */ }
                     }
                 }
             } else if (dirtyBid && bidInput && bidInput.value !== '') {
-                mode = 'bid';
                 value = parseFloat(bidInput.value);
             }
-            
-            if (!keywordId || mode === null || !value || value <= 0) {
+
+            if (!keywordId || value === null || value <= 0) return null;
+            return { keywordId, value, keywordText };
+        }
+
+        /** Применяет успешный результат к строке (сбрасывает dirty-флаги). */
+        function applyBidSuccess(row, value) {
+            const percentInput = row.querySelector('.input-percent');
+            const bidInput     = row.querySelector('.input-bid');
+            if (row.dataset.dirtyPercent === '1' && percentInput) {
+                percentInput.setAttribute('data-original', percentInput.value);
+                if (bidInput) bidInput.setAttribute('data-original', String(parseFloat(value).toFixed(2)));
+            }
+            if (row.dataset.dirtyBid === '1' && bidInput) {
+                bidInput.setAttribute('data-original', bidInput.value);
+            }
+            updateRowState(row);
+        }
+
+        /** Одиночное обновление ставки (кнопка «Обновить» в строке). */
+        function updateSingleBid(row, onSuccess, onError, maxBidLimit = null) {
+            const item = collectBidFromRow(row, maxBidLimit);
+            if (!item) {
                 if (onError) onError('Некорректные данные');
                 return;
             }
-            
+
             fetch('keyword_bidder.php', {
                 method: 'POST',
-                headers: {
-                    'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8'
-                },
-                body: new URLSearchParams({
-                    keywordId: String(keywordId),
-                    mode: mode,
-                    value: String(value)
-                })
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
+                body: new URLSearchParams({ keywordId: String(item.keywordId), mode: 'bid', value: String(item.value) })
             })
                 .then(r => r.json())
                 .then(data => {
                     if (data && data.ok) {
-                        // Обновляем "оригинальные" значения
-                        if (dirtyPercent && percentInput) {
-                            percentInput.setAttribute('data-original', percentInput.value);
-                            if (bidInput) {
-                                bidInput.setAttribute('data-original', String(value.toFixed(2)));
-                            }
-                        }
-                        if (dirtyBid && bidInput) {
-                            bidInput.setAttribute('data-original', bidInput.value);
-                        }
-                        updateRowState(row);
+                        applyBidSuccess(row, item.value);
                         if (onSuccess) onSuccess();
                     } else {
                         if (onError) onError(data && data.error ? data.error : 'Ошибка обновления');
@@ -905,52 +893,68 @@ header('Content-Type: text/html; charset=utf-8');
                 const originalText = this.textContent;
                 this.textContent = '⏳ Сохранение...';
                 
-                let completed = 0;
-                let errors = 0;
-                const total = changedRows.length;
-                
-                // Обновляем каждую ставку последовательно
-                function processNext(index) {
-                    if (index >= changedRows.length) {
-                        // Все завершено
-                        massSaveBtn.disabled = false;
-                        if (errors === 0) {
-                            massSaveBtn.textContent = '✅ Сохранено (' + total + ')';
-                            setTimeout(() => {
-                                massSaveBtn.textContent = originalText;
-                                updateMassSaveButton();
-                            }, 2000);
-                        } else {
-                            massSaveBtn.textContent = `⚠️ Сохранено: ${completed}, Ошибок: ${errors}`;
-                            setTimeout(() => {
-                                massSaveBtn.textContent = originalText;
-                                updateMassSaveButton();
-                            }, 3000);
-                        }
-                        return;
+                // Собираем payload из DOM — ставки уже вычислены на клиенте
+                const payload  = [];
+                const rowMap   = new Map(); // keywordId → row
+                changedRows.forEach(row => {
+                    const item = collectBidFromRow(row);
+                    if (item) {
+                        payload.push(item);
+                        rowMap.set(item.keywordId, row);
                     }
-                    
-                    const row = changedRows[index];
-                    massSaveBtn.textContent = `⏳ Сохранение... (${completed + 1}/${total})`;
-                    
-                    updateSingleBid(
-                        row,
-                        () => {
-                            // Успех
-                            completed++;
-                            processNext(index + 1);
-                        },
-                        (error) => {
-                            // Ошибка
-                            errors++;
-                            console.error('Ошибка обновления ставки:', error);
-                            processNext(index + 1);
-                        }
-                    );
+                });
+
+                if (payload.length === 0) {
+                    massSaveBtn.disabled = false;
+                    massSaveBtn.textContent = originalText;
+                    alert('Нет корректных данных для обновления');
+                    return;
                 }
-                
-                // Начинаем обработку
-                processNext(0);
+
+                massSaveBtn.textContent = `⏳ Отправка ${payload.length} ставок...`;
+
+                // Один запрос вместо N последовательных
+                fetch('bid_batch.php', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json; charset=UTF-8' },
+                    body: JSON.stringify(payload)
+                })
+                    .then(r => r.json())
+                    .then(data => {
+                        massSaveBtn.disabled = false;
+                        if (data && data.ok) {
+                            const errIds = new Set((data.errors || []).map(e => e.keywordId));
+                            payload.forEach(item => {
+                                if (!errIds.has(item.keywordId)) {
+                                    const row = rowMap.get(item.keywordId);
+                                    if (row) applyBidSuccess(row, item.value);
+                                } else {
+                                    const e = (data.errors || []).find(e => e.keywordId === item.keywordId);
+                                    console.warn(`KeywordId ${item.keywordId}: ${e?.error}`);
+                                }
+                            });
+                            const errCount = (data.errors || []).length;
+                            const okCount  = data.updated ?? (payload.length - errCount);
+                            massSaveBtn.textContent = errCount === 0
+                                ? `✅ Сохранено (${okCount})`
+                                : `⚠️ Сохранено: ${okCount}, Ошибок: ${errCount}`;
+                        } else {
+                            massSaveBtn.textContent = `❌ Ошибка: ${data?.error || 'неизвестная'}`;
+                        }
+                        setTimeout(() => {
+                            massSaveBtn.textContent = originalText;
+                            updateMassSaveButton();
+                        }, 3000);
+                    })
+                    .catch(err => {
+                        console.error(err);
+                        massSaveBtn.disabled = false;
+                        massSaveBtn.textContent = '❌ Ошибка сети';
+                        setTimeout(() => {
+                            massSaveBtn.textContent = originalText;
+                            updateMassSaveButton();
+                        }, 3000);
+                    });
             });
         }
 
