@@ -1,0 +1,14 @@
+<IfModule mod_php7.c>
+    php_flag display_errors On
+    php_value error_reporting -1
+</IfModule>
+
+<IfModule mod_php8.c>
+    php_flag display_errors On
+    php_value error_reporting -1
+</IfModule>
+
+# Разрешить просмотр списка файлов в директории stat
+Options +Indexes
+IndexOptions FancyIndexing FoldersFirst NameWidth=* DescriptionWidth=*
+
