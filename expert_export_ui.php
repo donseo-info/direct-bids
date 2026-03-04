@@ -312,10 +312,10 @@ header('Content-Type: text/html; charset=utf-8');
                                            placeholder="Введите часть ключа...">
                                 </div>
                             </div>
-                            <div class="d-flex gap-2 align-items-end">
+                            <div class="d-flex gap-3 align-items-end flex-wrap">
                                 <div>
-                                    <label for="priceFilterValue" class="form-label mb-1 text-muted-small">Фильтр по цене (списываемая):</label>
-                                    <div class="d-flex gap-2">
+                                    <label for="priceFilterValue" class="form-label mb-1 text-muted-small">Цена клика (₽):</label>
+                                    <div class="d-flex gap-1">
                                         <select id="priceFilterOp" class="form-select form-select-sm search-input" style="max-width: 80px;">
                                             <option value=">">&gt;</option>
                                             <option value=">=">&ge;</option>
@@ -324,7 +324,21 @@ header('Content-Type: text/html; charset=utf-8');
                                             <option value="=">=</option>
                                         </select>
                                         <input type="number" id="priceFilterValue" class="form-control form-control-sm search-input"
-                                               placeholder="Например, 100" min="0" step="0.01" style="max-width: 140px;">
+                                               placeholder="Например, 100" min="0" step="0.01" style="max-width: 130px;">
+                                    </div>
+                                </div>
+                                <div>
+                                    <label for="trafficFilterValue" class="form-label mb-1 text-muted-small">Трафик, %:</label>
+                                    <div class="d-flex gap-1">
+                                        <select id="trafficFilterOp" class="form-select form-select-sm search-input" style="max-width: 80px;">
+                                            <option value=">">&gt;</option>
+                                            <option value=">=">&ge;</option>
+                                            <option value="<">&lt;</option>
+                                            <option value="<=">&le;</option>
+                                            <option value="=">=</option>
+                                        </select>
+                                        <input type="number" id="trafficFilterValue" class="form-control form-control-sm search-input"
+                                               placeholder="Например, 50" min="0" max="200" step="1" style="max-width: 130px;">
                                     </div>
                                 </div>
                                 <div class="ms-auto">
@@ -333,6 +347,7 @@ header('Content-Type: text/html; charset=utf-8');
                             </div>
                         </div>
                     </div>
+                    <div id="filterCounter" class="text-muted-small mt-1 px-1"></div>
                     </div>
                 </div>
             </div>
@@ -565,99 +580,105 @@ header('Content-Type: text/html; charset=utf-8');
         const input = document.getElementById('keywordFilter');
         const priceInput = document.getElementById('priceFilterValue');
         const priceOpSelect = document.getElementById('priceFilterOp');
+        const trafficInput = document.getElementById('trafficFilterValue');
+        const trafficOpSelect = document.getElementById('trafficFilterOp');
+        const filterCounter = document.getElementById('filterCounter');
         const searchBlock = document.getElementById('searchBlock');
         const toggleSearchBtn = document.getElementById('toggleSearchBtn');
         const clearSearchBtn = document.getElementById('clearSearchBtn');
         
+        // Вспомогательная функция сравнения
+        function cmp(a, op, b) {
+            switch (op) {
+                case '>':  return a > b;
+                case '>=': return a >= b;
+                case '<':  return a < b;
+                case '<=': return a <= b;
+                case '=':  return a === b;
+                default:   return a > b;
+            }
+        }
+
         // Функция фильтрации
         function applyFilter() {
-            const q = input ? input.value.toLowerCase().trim() : '';
-            const priceRaw = priceInput ? String(priceInput.value).trim() : '';
-            const priceVal = priceRaw ? parseFloat(priceRaw.replace(',', '.')) : null;
-            const priceOp = priceOpSelect ? priceOpSelect.value : '';
-            const rows = document.querySelectorAll('.keyword-row');
+            const q          = input          ? input.value.toLowerCase().trim() : '';
+            const priceRaw   = priceInput     ? String(priceInput.value).trim()  : '';
+            const priceVal   = priceRaw       ? parseFloat(priceRaw.replace(',', '.'))   : null;
+            const priceOp    = priceOpSelect  ? priceOpSelect.value  : '>';
+            const traffRaw   = trafficInput   ? String(trafficInput.value).trim() : '';
+            const traffVal   = traffRaw       ? parseFloat(traffRaw.replace(',', '.'))   : null;
+            const traffOp    = trafficOpSelect ? trafficOpSelect.value : '>';
+
+            const rows   = document.querySelectorAll('.keyword-row');
             const groups = document.querySelectorAll('.group-block');
 
             rows.forEach(row => {
-                const kwAttr = row.getAttribute('data-keyword') || '';
-                const kwCell = row.querySelector('.kw-text');
+                const kwAttr   = row.getAttribute('data-keyword') || '';
+                const kwCell   = row.querySelector('.kw-text');
                 const origText = kwCell ? (kwCell.getAttribute('data-text') || '') : '';
 
                 let match = !q || kwAttr.indexOf(q) !== -1;
 
-                // Числовой фильтр по цене (списываемая цена из td-price data-price)
+                // Фильтр по цене клика
                 if (match && priceVal !== null && !Number.isNaN(priceVal)) {
                     const priceCell = row.querySelector('.td-price');
-                    const priceAttr = priceCell ? priceCell.getAttribute('data-price') : null;
-                    const rowPrice = priceAttr ? parseFloat(priceAttr.replace(',', '.')) : NaN;
-
-                    if (Number.isNaN(rowPrice)) {
-                        match = false;
-                    } else {
-                        switch (priceOp) {
-                            case '>':
-                                match = rowPrice > priceVal;
-                                break;
-                            case '>=':
-                                match = rowPrice >= priceVal;
-                                break;
-                            case '<':
-                                match = rowPrice < priceVal;
-                                break;
-                            case '<=':
-                                match = rowPrice <= priceVal;
-                                break;
-                            case '=':
-                                match = rowPrice === priceVal;
-                                break;
-                            default:
-                                match = rowPrice > priceVal;
-                        }
-                    }
+                    const rowPrice  = priceCell ? parseFloat(priceCell.getAttribute('data-price') || '') : NaN;
+                    match = !Number.isNaN(rowPrice) && cmp(rowPrice, priceOp, priceVal);
                 }
+
+                // Фильтр по трафику, %
+                if (match && traffVal !== null && !Number.isNaN(traffVal)) {
+                    const pctEl    = row.querySelector('.input-percent');
+                    const pctStr   = pctEl ? pctEl.value : '';
+                    const rowTraff = pctStr !== '' ? parseFloat(pctStr) : NaN;
+                    match = !Number.isNaN(rowTraff) && cmp(rowTraff, traffOp, traffVal);
+                }
+
                 row.style.display = match ? '' : 'none';
 
                 if (!kwCell) return;
 
                 // Подсветка вхождения в тексте ключа
                 if (q && match) {
-                    const textLower = origText.toLowerCase();
-                    const idx = textLower.indexOf(q);
+                    const idx = origText.toLowerCase().indexOf(q);
                     if (idx !== -1) {
-                        const before = origText.substring(0, idx);
-                        const middle = origText.substring(idx, idx + q.length);
-                        const after = origText.substring(idx + q.length);
+                        const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
                         kwCell.innerHTML =
-                            before.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') +
-                            '<span class="kw-highlight">' +
-                            middle.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') +
-                            '</span>' +
-                            after.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+                            esc(origText.substring(0, idx)) +
+                            '<span class="kw-highlight">' + esc(origText.substring(idx, idx + q.length)) + '</span>' +
+                            esc(origText.substring(idx + q.length));
                     } else {
-                        kwCell.innerHTML = origText;
+                        kwCell.textContent = origText;
                     }
                 } else {
-                    kwCell.innerHTML = origText;
+                    kwCell.textContent = origText;
                 }
             });
 
-            // Прячем группы, в которых нет видимых строк
+            // Прячем группы без видимых строк
+            let totalRows   = 0;
+            let totalGroups = 0;
             groups.forEach(group => {
-                const visibleRows = group.querySelectorAll('.keyword-row:not([style*="display: none"])');
-                group.style.display = visibleRows.length ? '' : 'none';
+                const vis = group.querySelectorAll('.keyword-row:not([style*="display: none"])').length;
+                group.style.display = vis ? '' : 'none';
+                if (vis) { totalGroups++; totalRows += vis; }
             });
+
+            // Счётчик результатов
+            if (filterCounter) {
+                filterCounter.textContent = `Показано: ${totalRows} ключей в ${totalGroups} группах`;
+            }
         }
         
-        if (input) {
-            input.addEventListener('input', applyFilter);
-        }
-        if (priceInput) {
-            priceInput.addEventListener('input', applyFilter);
-        }
-        if (priceOpSelect) {
-            priceOpSelect.addEventListener('change', applyFilter);
-        }
-        
+        if (input)          { input.addEventListener('input', applyFilter); }
+        if (priceInput)     { priceInput.addEventListener('input', applyFilter); }
+        if (priceOpSelect)  { priceOpSelect.addEventListener('change', applyFilter); }
+        if (trafficInput)   { trafficInput.addEventListener('input', applyFilter); }
+        if (trafficOpSelect){ trafficOpSelect.addEventListener('change', applyFilter); }
+
+        // Показываем начальный счётчик (без фильтров)
+        applyFilter();
+
         // Кнопка раскрытия/сворачивания блока поиска
         if (toggleSearchBtn && searchBlock) {
             toggleSearchBtn.addEventListener('click', function () {
@@ -672,19 +693,13 @@ header('Content-Type: text/html; charset=utf-8');
         // Кнопка "Очистить"
         if (clearSearchBtn) {
             clearSearchBtn.addEventListener('click', function () {
-                if (input) {
-                    input.value = '';
-                }
-                if (priceInput) {
-                    priceInput.value = '';
-                }
-                if (priceOpSelect) {
-                    priceOpSelect.value = '>';
-                }
+                if (input)          { input.value = ''; }
+                if (priceInput)     { priceInput.value = ''; }
+                if (priceOpSelect)  { priceOpSelect.value = '>'; }
+                if (trafficInput)   { trafficInput.value = ''; }
+                if (trafficOpSelect){ trafficOpSelect.value = '>'; }
                 applyFilter();
-                if (input) {
-                    input.focus();
-                }
+                if (input) { input.focus(); }
             });
         }
 
