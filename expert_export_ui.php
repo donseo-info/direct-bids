@@ -1316,18 +1316,37 @@ header('Content-Type: text/html; charset=utf-8');
                         const volB = b.traffic_volume || 0;
                         return volB - volA;
                     });
-                    
+
+                    // Текущая ставка из поля ввода строки
+                    const currentBid = parseFloat(
+                        (row.querySelector('.input-bid')?.value || '0').replace(',', '.')
+                    );
+
+                    // Находим позицию: первый элемент (сверху = больший трафик),
+                    // где наша ставка >= ставки входа — это позиция, которую мы занимаем
+                    let highlightIdx = -1;
+                    if (currentBid > 0) {
+                        for (let i = 0; i < sorted.length; i++) {
+                            if (currentBid >= (sorted[i].bid_rubles || 0)) {
+                                highlightIdx = i;
+                                break;
+                            }
+                        }
+                    }
+
                     // Заполняем таблицу
                     if (auctionModalBody) {
-                        auctionModalBody.innerHTML = sorted.map(item => {
+                        auctionModalBody.innerHTML = sorted.map((item, idx) => {
                             const traffic = item.traffic_volume !== null && item.traffic_volume !== undefined ? item.traffic_volume : '—';
-                            const bid = item.bid_rubles !== null && item.bid_rubles !== undefined ? 
+                            const bid = item.bid_rubles !== null && item.bid_rubles !== undefined ?
                                 parseFloat(item.bid_rubles).toFixed(2) : '—';
-                            const price = item.price_rubles !== null && item.price_rubles !== undefined ? 
+                            const price = item.price_rubles !== null && item.price_rubles !== undefined ?
                                 parseFloat(item.price_rubles).toFixed(2) : '—';
-                            
-                            return `<tr>
-                                <td>${traffic}</td>
+                            const highlight = idx === highlightIdx ? ' class="table-success fw-semibold"' : '';
+                            const marker   = idx === highlightIdx ? ' ◀' : '';
+
+                            return `<tr${highlight}>
+                                <td>${traffic}${marker}</td>
                                 <td>${bid !== '—' ? bid + '₽' : bid}</td>
                                 <td>${price !== '—' ? price + '₽' : price}</td>
                             </tr>`;
