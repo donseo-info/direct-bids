@@ -1,14 +1,45 @@
 <?php
 
 require_once __DIR__ . '/YandexDirectAPI.php';
+require_once __DIR__ . '/api_helpers.php';
 
 // ====== НАСТРОЙКИ ======
-// Токен берём из локального config.php в stat
 $config = require __DIR__ . '/config.php';
-$token = $config['yandex_direct']['token'] ?? null;
+$token  = $config['yandex_direct']['token'] ?? null;
 
-// ID кампании, по которой нужно собрать данные
-$campaignId = 707520302; // TODO: задайте ID кампании
+// ID кампании из GET-параметра (?campaign_id=XXXXX)
+$campaignId = isset($_GET['campaign_id']) ? (int)$_GET['campaign_id'] : 0;
+
+// Если ID не передан — показываем форму выбора кампании
+if (!$campaignId) {
+    header('Content-Type: text/html; charset=utf-8');
+    ?><!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>Панель ставок — Яндекс Директ</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+</head>
+<body class="bg-light d-flex align-items-center justify-content-center" style="min-height:100vh;">
+    <div class="card shadow" style="min-width:340px;">
+        <div class="card-body p-4">
+            <h5 class="mb-1">Панель ставок</h5>
+            <p class="text-muted small mb-3">Яндекс Директ — управление ставками</p>
+            <form method="get" action="">
+                <div class="mb-3">
+                    <label for="campaign_id" class="form-label">ID кампании</label>
+                    <input type="number" class="form-control" id="campaign_id" name="campaign_id"
+                           placeholder="Например, 707520302" min="1" required autofocus>
+                </div>
+                <button type="submit" class="btn btn-primary w-100">Открыть кампанию →</button>
+            </form>
+        </div>
+    </div>
+</body>
+</html><?php
+    exit;
+}
 
 // Нужно ли сохранять результат в JSON-файл
 $saveToFile = true;
@@ -64,128 +95,6 @@ try {
     // игнорируем ошибки имени кампании
 }
 
-// Класс для получения текста ключей
-class KeywordsAPIExportUI {
-    private $token;
-    private $clientLogin;
-
-    public function __construct($token, $clientLogin = null) {
-        $this->token = $token;
-        $this->clientLogin = $clientLogin;
-    }
-
-    public function getKeywords(array $keywordIds) {
-        if (empty($keywordIds)) {
-            return [];
-        }
-
-        $url = 'https://api.direct.yandex.com/json/v5/keywords';
-
-        $requestBody = [
-            'method' => 'get',
-            'params' => [
-                'SelectionCriteria' => ['Ids' => array_values($keywordIds)],
-                'FieldNames' => ['Id', 'Keyword']
-            ]
-        ];
-
-        $headers = [
-            'Authorization: Bearer ' . $this->token,
-            'Content-Type: application/json; charset=utf-8',
-            'Accept-Language: ru'
-        ];
-
-        if ($this->clientLogin) {
-            $headers[] = 'Client-Login: ' . $this->clientLogin;
-        }
-
-        $ch = curl_init();
-        curl_setopt($ch, CURLOPT_URL, $url);
-        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-        curl_setopt($ch, CURLOPT_POST, true);
-        curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
-        curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($requestBody, JSON_UNESCAPED_UNICODE));
-        curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
-
-        $response = curl_exec($ch);
-        curl_close($ch);
-
-        $result = json_decode($response, true);
-
-        $out = [];
-        if (isset($result['result']['Keywords']) && is_array($result['result']['Keywords'])) {
-            foreach ($result['result']['Keywords'] as $kw) {
-                if (isset($kw['Id']) && isset($kw['Keyword'])) {
-                    $out[(int)$kw['Id']] = $kw['Keyword'];
-                }
-            }
-        }
-
-        return $out;
-    }
-}
-
-// Класс для получения названий групп объявлений
-class AdGroupsAPIExportUI {
-    private $token;
-    private $clientLogin;
-
-    public function __construct($token, $clientLogin = null) {
-        $this->token = $token;
-        $this->clientLogin = $clientLogin;
-    }
-
-    public function getAdGroupNames(array $adGroupIds) {
-        if (empty($adGroupIds)) {
-            return [];
-        }
-
-        $url = 'https://api.direct.yandex.com/json/v5/adgroups';
-
-        $requestBody = [
-            'method' => 'get',
-            'params' => [
-                'SelectionCriteria' => ['Ids' => array_values($adGroupIds)],
-                'FieldNames' => ['Id', 'Name']
-            ]
-        ];
-
-        $headers = [
-            'Authorization: Bearer ' . $this->token,
-            'Content-Type: application/json; charset=utf-8',
-            'Accept-Language: ru'
-        ];
-
-        if ($this->clientLogin) {
-            $headers[] = 'Client-Login: ' . $this->clientLogin;
-        }
-
-        $ch = curl_init();
-        curl_setopt($ch, CURLOPT_URL, $url);
-        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-        curl_setopt($ch, CURLOPT_POST, true);
-        curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
-        curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($requestBody, JSON_UNESCAPED_UNICODE));
-        curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
-
-        $response = curl_exec($ch);
-        curl_close($ch);
-
-        $result = json_decode($response, true);
-
-        $out = [];
-        if (isset($result['result']['AdGroups']) && is_array($result['result']['AdGroups'])) {
-            foreach ($result['result']['AdGroups'] as $g) {
-                if (isset($g['Id']) && isset($g['Name'])) {
-                    $out[(int)$g['Id']] = $g['Name'];
-                }
-            }
-        }
-
-        return $out;
-    }
-}
-
 $api = new YandexDirectBids($token, null, false);
 
 $resultRows = [];
@@ -215,8 +124,8 @@ if ($doSync || !file_exists($jsonFile)) {
     }
 
     // 2. Получаем тексты ключевых слов
-    $kwApi = new KeywordsAPIExportUI($token);
-    $keywordTexts = $kwApi->getKeywords($keywordIds);
+    $kwApi = new KeywordsAPI($token);
+    $keywordTexts = $kwApi->getTexts($keywordIds);
 
     // 3. Получаем аукцион по трафику (KeywordBids.get)
     $keywordBidsResponse = $api->getKeywordBids($keywordIds);
@@ -306,8 +215,8 @@ foreach ($resultRows as $row) {
 ksort($groups);
 
 // Получаем названия групп объявлений
-$adGroupApi = new AdGroupsAPIExportUI($token);
-$adGroupNames = $adGroupApi->getAdGroupNames(array_keys($groups));
+$adGroupApi = new AdGroupsAPI($token);
+$adGroupNames = $adGroupApi->getNames(array_keys($groups));
 
 // 5. Сохранение в JSON (кеш уже сохранён выше при синхронизации)
 // 6. Вывод минималистичной панели на Bootstrap
@@ -376,7 +285,13 @@ header('Content-Type: text/html; charset=utf-8');
                             <?php endif; ?>
                         </div>
                         <div class="d-flex flex-wrap gap-2 align-items-center">
-                            <a href="?sync=1" class="btn btn-sm btn-primary">Синхронизация</a>
+                            <form method="get" action="" class="d-flex gap-1 align-items-center">
+                                <input type="number" name="campaign_id" class="form-control form-control-sm"
+                                       style="max-width:140px;" value="<?php echo (int)$campaignId; ?>"
+                                       min="1" required title="ID кампании">
+                                <button type="submit" class="btn btn-sm btn-outline-secondary" title="Сменить кампанию">→</button>
+                            </form>
+                            <a href="?campaign_id=<?php echo (int)$campaignId; ?>&amp;sync=1" class="btn btn-sm btn-primary">Синхронизация</a>
                             <a href="#" id="massEditLink" class="btn btn-sm btn-outline-secondary">Массовое изменение</a>
                             <button type="button" id="massSaveBtn" class="btn btn-sm btn-success" disabled>
                                 💾 Сохранить все
@@ -610,6 +525,42 @@ header('Content-Type: text/html; charset=utf-8');
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
 
 <script>
+    /**
+     * Найти ставку для заданного % трафика в массиве auction_bids.
+     * Алгоритм: точное совпадение → ближайший порог выше → максимальная ставка.
+     *
+     * @param  {Array}       trafficAuction  [{traffic_volume, bid_rubles, ...}]
+     * @param  {number}      targetPercent
+     * @returns {number|null}  ставка в рублях или null если данных нет
+     */
+    function findBidForTraffic(trafficAuction, targetPercent) {
+        if (!Array.isArray(trafficAuction) || trafficAuction.length === 0) {
+            return null;
+        }
+        let exactMatch    = null;
+        let closestGreater = null;
+        let maxBid        = null;
+
+        for (const item of trafficAuction) {
+            if (!item || typeof item.traffic_volume !== 'number' || typeof item.bid_rubles !== 'number') {
+                continue;
+            }
+            const tv  = item.traffic_volume;
+            const bid = item.bid_rubles;
+
+            if (tv === targetPercent) { exactMatch = bid; break; }
+
+            if (tv > targetPercent && (closestGreater === null || tv < closestGreater.volume)) {
+                closestGreater = { volume: tv, bid };
+            }
+            if (maxBid === null || bid > maxBid) { maxBid = bid; }
+        }
+
+        if (exactMatch    !== null) { return exactMatch; }
+        if (closestGreater !== null) { return closestGreater.bid; }
+        return maxBid;
+    }
+
     (function () {
         const input = document.getElementById('keywordFilter');
         const priceInput = document.getElementById('priceFilterValue');
@@ -839,57 +790,13 @@ header('Content-Type: text/html; charset=utf-8');
                     if (trafficAuctionJson) {
                         try {
                             const trafficAuction = JSON.parse(trafficAuctionJson);
-                            const targetPercent = parseFloat(percentInput.value);
-                            
-                            let foundBid = null;
-                            let exactMatch = null;
-                            let closestGreater = null;
-                            
-                            if (Array.isArray(trafficAuction) && trafficAuction.length > 0) {
-                                for (let i = 0; i < trafficAuction.length; i++) {
-                                    const item = trafficAuction[i];
-                                    if (!item || typeof item.traffic_volume !== 'number' || typeof item.bid_rubles !== 'number') {
-                                        continue;
-                                    }
-                                    
-                                    const tv = item.traffic_volume;
-                                    const bid = item.bid_rubles;
-                                    
-                                    if (tv === targetPercent) {
-                                        exactMatch = bid;
-                                        break;
-                                    }
-                                    
-                                    if (tv > targetPercent && (closestGreater === null || tv < closestGreater.volume)) {
-                                        closestGreater = { volume: tv, bid: bid };
-                                    }
-                                }
-                                
-                                if (exactMatch !== null) {
-                                    foundBid = exactMatch;
-                                } else if (closestGreater !== null) {
-                                    foundBid = closestGreater.bid;
-                                } else {
-                                    let maxBid = null;
-                                    for (let i = 0; i < trafficAuction.length; i++) {
-                                        const item = trafficAuction[i];
-                                        if (item && typeof item.bid_rubles === 'number') {
-                                            if (maxBid === null || item.bid_rubles > maxBid) {
-                                                maxBid = item.bid_rubles;
-                                            }
-                                        }
-                                    }
-                                    foundBid = maxBid;
-                                }
-                            }
-                            
+                            const targetPercent  = parseFloat(percentInput.value);
+                            const foundBid       = findBidForTraffic(trafficAuction, targetPercent);
+
                             if (foundBid !== null && foundBid > 0) {
-                                // Применяем ограничение максимальной ставки, если указано
-                                if (maxBidLimit !== null && maxBidLimit > 0 && foundBid > maxBidLimit) {
-                                    value = maxBidLimit;
-                                } else {
-                                    value = foundBid;
-                                }
+                                value = (maxBidLimit !== null && maxBidLimit > 0 && foundBid > maxBidLimit)
+                                    ? maxBidLimit
+                                    : foundBid;
                                 mode = 'bid';
                                 if (bidInput) {
                                     bidInput.value = String(value.toFixed(2));
@@ -1246,54 +1153,11 @@ header('Content-Type: text/html; charset=utf-8');
                                 // Находим ставку по объему трафика и применяем корректировку/лимит
                                 const trafficAuctionJson = row.getAttribute('data-traffic-auction');
                                 let foundBid = null;
-                                
+
                                 if (trafficAuctionJson) {
                                     try {
-                                        const trafficAuction = JSON.parse(trafficAuctionJson);
-                                        const targetPercent = val;
-                                        
-                                        let exactMatch = null;
-                                        let closestGreater = null;
-                                        
-                                        if (Array.isArray(trafficAuction) && trafficAuction.length > 0) {
-                                            for (let i = 0; i < trafficAuction.length; i++) {
-                                                const item = trafficAuction[i];
-                                                if (!item || typeof item.traffic_volume !== 'number' || typeof item.bid_rubles !== 'number') {
-                                                    continue;
-                                                }
-                                                
-                                                const tv = item.traffic_volume;
-                                                const bid = item.bid_rubles;
-                                                
-                                                if (tv === targetPercent) {
-                                                    exactMatch = bid;
-                                                    break;
-                                                }
-                                                
-                                                if (tv > targetPercent && (closestGreater === null || tv < closestGreater.volume)) {
-                                                    closestGreater = { volume: tv, bid: bid };
-                                                }
-                                            }
-                                            
-                                            if (exactMatch !== null) {
-                                                foundBid = exactMatch;
-                                            } else if (closestGreater !== null) {
-                                                foundBid = closestGreater.bid;
-                                            } else {
-                                                let maxBid = null;
-                                                for (let i = 0; i < trafficAuction.length; i++) {
-                                                    const item = trafficAuction[i];
-                                                    if (item && typeof item.bid_rubles === 'number') {
-                                                        if (maxBid === null || item.bid_rubles > maxBid) {
-                                                            maxBid = item.bid_rubles;
-                                                        }
-                                                    }
-                                                }
-                                                foundBid = maxBid;
-                                            }
-                                        }
+                                        foundBid = findBidForTraffic(JSON.parse(trafficAuctionJson), val);
                                     } catch (e) {
-                                        // При ошибке парсинга просто не используем foundBid и перейдём к фолбэку
                                         foundBid = null;
                                     }
                                 }
