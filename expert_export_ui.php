@@ -129,13 +129,18 @@ if ($doSync || !file_exists($jsonFile)) {
 
     // 3. Получаем аукцион по трафику (KeywordBids.get)
     $keywordBidsResponse = $api->getKeywordBids($keywordIds);
-    $trafficMap = []; // keyword_id => массив auction_bids (traffic_volume, bid_rubles, price_rubles)
+    $trafficMap = []; // keyword_id => массив auction_bids, отсортированный по traffic_volume DESC
     if ($keywordBidsResponse !== false) {
         $formattedKeywordBids = $api->formatKeywordBids($keywordBidsResponse);
         foreach ($formattedKeywordBids as $kb) {
             $kid = $kb['keyword_id'] ?? null;
             if ($kid && !empty($kb['search']['auction_bids'])) {
-                $trafficMap[$kid] = $kb['search']['auction_bids'];
+                $items = $kb['search']['auction_bids'];
+                // API не гарантирует порядок — сортируем по убыванию трафика.
+                // Это критично для PHP-матчинга: первое совпадение yourBid >= bid_rubles
+                // должно соответствовать наивысшей достижимой позиции, а не произвольной.
+                usort($items, fn($a, $b) => ($b['traffic_volume'] ?? 0) <=> ($a['traffic_volume'] ?? 0));
+                $trafficMap[$kid] = $items;
             }
         }
     }
