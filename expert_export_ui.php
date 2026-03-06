@@ -478,9 +478,25 @@ header('Content-Type: text/html; charset=utf-8');
                             <label class="form-check-label" for="massModeBid">Ставка (₽)</label>
                         </div>
                     </div>
+
+                    <!-- Ползунок — только для режима "% трафика" -->
+                    <div class="mb-2" id="massSliderContainer">
+                        <div class="d-flex justify-content-between align-items-center mb-1">
+                            <label class="form-label mb-0 text-muted-small">Объём трафика</label>
+                            <strong class="text-primary" id="massSliderPct">75%</strong>
+                        </div>
+                        <input type="range" class="form-range" id="massTrafficSlider" min="5" max="139" step="1" value="75">
+                        <div class="d-flex justify-content-between text-muted mb-1" style="font-size:0.72rem">
+                            <span>5%</span><span>50%</span><span>100%</span><span>139%</span>
+                        </div>
+                        <div id="massSliderPreview" class="px-2 py-1 rounded small" style="background:#eef2ff; display:none">
+                            1-й видимый ключ — ставка ≈ <strong id="prevBid">—</strong> &nbsp;·&nbsp; цена ≈ <strong id="prevPrice">—</strong>
+                        </div>
+                    </div>
+
                     <div class="mb-2">
-                        <label for="massValue" class="form-label mb-1 text-muted-small">Новое значение</label>
-                        <input type="number" class="form-control form-control-sm" id="massValue" placeholder="Например, 50">
+                        <label for="massValue" class="form-label mb-1 text-muted-small" id="massValueLabel">% трафика (точное значение)</label>
+                        <input type="number" class="form-control form-control-sm" id="massValue" placeholder="5–139" min="5" max="139" step="1" value="75">
                     </div>
                     <div class="mb-2" id="massMaxBidContainer" style="display: none;">
                         <label for="massMaxBid" class="form-label mb-1 text-muted-small">Макс. ставка (₽)</label>
@@ -553,32 +569,65 @@ header('Content-Type: text/html; charset=utf-8');
      * @param  {number}      targetPercent
      * @returns {number|null}  ставка в рублях или null если данных нет
      */
+    /** Catmull-Rom сплайн для одного параметра */
+    function catmullRomInterp(t, p0, p1, p2, p3) {
+        const v0 = (p2 - p0) * 0.5;
+        const v1 = (p3 - p1) * 0.5;
+        const t2 = t * t, t3 = t * t2;
+        return (2*p1 - 2*p2 + v0 + v1)*t3 + (-3*p1 + 3*p2 - 2*v0 - v1)*t2 + v0*t + p1;
+    }
+
+    /**
+     * Интерполирует ставку и цену для заданного объёма трафика.
+     * Возвращает {bid, price} или null если данных нет.
+     * Для разрывов ≤50 единиц — линейная интерполяция.
+     * Для разрывов >50 — Catmull-Rom сплайн (из expert.php).
+     */
+    function interpolateForTraffic(trafficAuction, targetTV) {
+        if (!Array.isArray(trafficAuction) || trafficAuction.length === 0) return null;
+        const sorted = trafficAuction
+            .filter(d => d && typeof d.traffic_volume === 'number' && typeof d.bid_rubles === 'number')
+            .sort((a, b) => a.traffic_volume - b.traffic_volume);
+        if (sorted.length === 0) return null;
+
+        // Точное совпадение
+        const exact = sorted.find(d => d.traffic_volume === targetTV);
+        if (exact) return { bid: exact.bid_rubles, price: exact.price_rubles ?? exact.bid_rubles };
+
+        // Граничные случаи
+        if (targetTV <= sorted[0].traffic_volume)
+            return { bid: sorted[0].bid_rubles, price: sorted[0].price_rubles ?? sorted[0].bid_rubles };
+        const last = sorted[sorted.length - 1];
+        if (targetTV >= last.traffic_volume)
+            return { bid: last.bid_rubles, price: last.price_rubles ?? last.bid_rubles };
+
+        // Находим соседей
+        const idx = sorted.findIndex(d => d.traffic_volume > targetTV);
+        const p1 = sorted[idx - 1], p2 = sorted[idx];
+        if (!p1 || !p2) return null;
+
+        const t   = (targetTV - p1.traffic_volume) / (p2.traffic_volume - p1.traffic_volume);
+        const gap = p2.traffic_volume - p1.traffic_volume;
+        let bid, price;
+
+        if (gap > 50) {
+            // Catmull-Rom для больших разрывов
+            const p0 = sorted[Math.max(0, idx - 2)];
+            const p3 = sorted[Math.min(sorted.length - 1, idx + 1)];
+            bid   = catmullRomInterp(t, p0.bid_rubles,                         p1.bid_rubles,                         p2.bid_rubles,                         p3.bid_rubles);
+            price = catmullRomInterp(t, p0.price_rubles ?? p0.bid_rubles, p1.price_rubles ?? p1.bid_rubles, p2.price_rubles ?? p2.bid_rubles, p3.price_rubles ?? p3.bid_rubles);
+        } else {
+            // Линейная для малых разрывов
+            bid   = p1.bid_rubles + t * (p2.bid_rubles - p1.bid_rubles);
+            price = (p1.price_rubles ?? p1.bid_rubles) + t * ((p2.price_rubles ?? p2.bid_rubles) - (p1.price_rubles ?? p1.bid_rubles));
+        }
+        return { bid: Math.max(0, bid), price: Math.max(0, price) };
+    }
+
+    /** Возвращает интерполированную ставку для заданного % трафика (или null). */
     function findBidForTraffic(trafficAuction, targetPercent) {
-        if (!Array.isArray(trafficAuction) || trafficAuction.length === 0) {
-            return null;
-        }
-        let exactMatch    = null;
-        let closestGreater = null;
-        let maxBid        = null;
-
-        for (const item of trafficAuction) {
-            if (!item || typeof item.traffic_volume !== 'number' || typeof item.bid_rubles !== 'number') {
-                continue;
-            }
-            const tv  = item.traffic_volume;
-            const bid = item.bid_rubles;
-
-            if (tv === targetPercent) { exactMatch = bid; break; }
-
-            if (tv > targetPercent && (closestGreater === null || tv < closestGreater.volume)) {
-                closestGreater = { volume: tv, bid };
-            }
-            if (maxBid === null || bid > maxBid) { maxBid = bid; }
-        }
-
-        if (exactMatch    !== null) { return exactMatch; }
-        if (closestGreater !== null) { return closestGreater.bid; }
-        return maxBid;
+        const r = interpolateForTraffic(trafficAuction, targetPercent);
+        return r ? r.bid : null;
     }
 
     (function () {
@@ -1052,52 +1101,119 @@ header('Content-Type: text/html; charset=utf-8');
         // Массовое изменение ставок/трафика
         const massLink = document.getElementById('massEditLink');
         const massModalEl = document.getElementById('massEditModal');
-        const massValueInput = document.getElementById('massValue');
-        const massMaxBidInput = document.getElementById('massMaxBid');
-        const massMaxBidContainer = document.getElementById('massMaxBidContainer');
-        const massAdjustmentInput = document.getElementById('massAdjustment');
+        const massValueInput        = document.getElementById('massValue');
+        const massValueLabel        = document.getElementById('massValueLabel');
+        const massMaxBidInput       = document.getElementById('massMaxBid');
+        const massMaxBidContainer   = document.getElementById('massMaxBidContainer');
+        const massAdjustmentInput   = document.getElementById('massAdjustment');
         const massAdjustmentContainer = document.getElementById('massAdjustmentContainer');
         const massAutotargetingBidInput = document.getElementById('massAutotargetingBid');
-        const massApplyBtn = document.getElementById('massApplyBtn');
+        const massApplyBtn          = document.getElementById('massApplyBtn');
+        const massSliderContainer   = document.getElementById('massSliderContainer');
+        const massTrafficSlider     = document.getElementById('massTrafficSlider');
+        const massSliderPct         = document.getElementById('massSliderPct');
+        const massSliderPreview     = document.getElementById('massSliderPreview');
+        const prevBidEl             = document.getElementById('prevBid');
+        const prevPriceEl           = document.getElementById('prevPrice');
 
         let massModal;
         if (massModalEl) {
             massModal = new bootstrap.Modal(massModalEl);
         }
 
+        /** Возвращает auction-данные первого видимого ключа или null */
+        function getFirstVisibleAuction() {
+            const rows = document.querySelectorAll('.keyword-row');
+            for (const row of rows) {
+                if (row.style.display === 'none') continue;
+                const group = row.closest('.group-block');
+                if (group && (group.style.display === 'none' || group.classList.contains('collapsed-group'))) continue;
+                const json = row.getAttribute('data-traffic-auction');
+                if (json) {
+                    try { return JSON.parse(json); } catch (e) { /* skip */ }
+                }
+            }
+            return null;
+        }
+
+        /** Обновляет превью ставки/цены под ползунком */
+        function updateSliderPreview(tv) {
+            if (!massSliderPreview || !prevBidEl || !prevPriceEl) return;
+            const auction = getFirstVisibleAuction();
+            if (!auction) { massSliderPreview.style.display = 'none'; return; }
+            const result = interpolateForTraffic(auction, tv);
+            if (!result) { massSliderPreview.style.display = 'none'; return; }
+            prevBidEl.textContent   = result.bid.toFixed(2)   + '₽';
+            prevPriceEl.textContent = result.price.toFixed(2) + '₽';
+            massSliderPreview.style.display = 'block';
+        }
+
+        /** Переключает видимость элементов в зависимости от режима */
+        function applyMassMode(mode) {
+            const isTraffic = mode === 'traffic';
+            if (massSliderContainer)    massSliderContainer.style.display    = isTraffic ? 'block' : 'none';
+            if (massMaxBidContainer)    massMaxBidContainer.style.display    = isTraffic ? 'block' : 'none';
+            if (massAdjustmentContainer) massAdjustmentContainer.style.display = isTraffic ? 'block' : 'none';
+            if (massValueLabel) massValueLabel.textContent = isTraffic ? '% трафика (точное значение)' : 'Ставка (₽)';
+            if (massValueInput) {
+                massValueInput.placeholder = isTraffic ? '5–139' : 'Например, 100.00';
+                massValueInput.step  = isTraffic ? '1'    : '0.01';
+                massValueInput.min   = isTraffic ? '5'    : '0';
+                massValueInput.max   = isTraffic ? '139'  : '';
+                if (isTraffic && massTrafficSlider) {
+                    massValueInput.value = massTrafficSlider.value;
+                }
+            }
+        }
+
+        // Ползунок → числовой input + превью
+        if (massTrafficSlider) {
+            massTrafficSlider.addEventListener('input', function () {
+                const tv = parseInt(this.value);
+                if (massSliderPct)   massSliderPct.textContent = tv + '%';
+                if (massValueInput)  massValueInput.value = tv;
+                updateSliderPreview(tv);
+            });
+        }
+
+        // Числовой input → ползунок
+        if (massValueInput) {
+            massValueInput.addEventListener('input', function () {
+                const mode = document.querySelector('input[name="massMode"]:checked')?.value || 'traffic';
+                if (mode !== 'traffic') return;
+                const tv = parseInt(this.value) || 75;
+                const clamped = Math.min(139, Math.max(5, tv));
+                if (massTrafficSlider) massTrafficSlider.value = clamped;
+                if (massSliderPct)    massSliderPct.textContent = clamped + '%';
+                updateSliderPreview(clamped);
+            });
+        }
+
         // Показываем/скрываем поля в зависимости от режима
         document.querySelectorAll('input[name="massMode"]').forEach(radio => {
             radio.addEventListener('change', function () {
-                if (massMaxBidContainer) {
-                    massMaxBidContainer.style.display = this.value === 'traffic' ? 'block' : 'none';
-                }
-                if (massAdjustmentContainer) {
-                    massAdjustmentContainer.style.display = this.value === 'traffic' ? 'block' : 'none';
-                }
+                applyMassMode(this.value);
             });
         });
 
         if (massLink && massModal) {
             massLink.addEventListener('click', function (e) {
                 e.preventDefault();
-                massValueInput.value = '';
-                if (massMaxBidInput) {
-                    massMaxBidInput.value = '';
-                }
-                if (massAutotargetingBidInput) {
-                    massAutotargetingBidInput.value = '';
-                }
-                if (massAdjustmentInput) {
-                    massAdjustmentInput.value = '';
-                }
-                // Показываем/скрываем поля в зависимости от текущего режима
+                if (massMaxBidInput)           massMaxBidInput.value = '';
+                if (massAutotargetingBidInput) massAutotargetingBidInput.value = '';
+                if (massAdjustmentInput)       massAdjustmentInput.value = '';
+
                 const currentMode = document.querySelector('input[name="massMode"]:checked')?.value || 'traffic';
-                if (massMaxBidContainer) {
-                    massMaxBidContainer.style.display = currentMode === 'traffic' ? 'block' : 'none';
+                applyMassMode(currentMode);
+
+                // Инициализируем превью ползунка по текущему значению
+                if (currentMode === 'traffic') {
+                    const initTv = parseInt(massTrafficSlider?.value || 75);
+                    if (massValueInput) massValueInput.value = initTv;
+                    if (massSliderPct)  massSliderPct.textContent = initTv + '%';
+                    updateSliderPreview(initTv);
                 }
-                if (massAdjustmentContainer) {
-                    massAdjustmentContainer.style.display = currentMode === 'traffic' ? 'block' : 'none';
-                }
+
                 massModal.show();
             });
         }
