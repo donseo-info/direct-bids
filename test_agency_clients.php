@@ -43,17 +43,18 @@ $offset = (int)($_GET['offset'] ?? ($_SERVER['argv'][2] ?? 0));
 if ($limit <= 0) $limit = 1000;
 if ($offset < 0) $offset = 0;
 
-// Запрос делаем "минимальный", чтобы не ошибиться с FieldNames.
-// Если API потребует FieldNames — в следующем шаге подберём точный набор по ответу/ошибке.
+// По документации AgencyClients.get: SelectionCriteria и FieldNames обязательны;
+// пустой SelectionCriteria = все клиенты агентства.
+// https://yandex.ru/dev/direct/doc/ref-v5/agencyclients/ru/agencyclients/get.html
 $requestBody = [
     'method' => 'get',
     'params' => [
-        'SelectionCriteria' => [
-            // В документации обычно встречаются limit/offset, но точные ключи могут отличаться.
-            // Поэтому оставляем блок пустым и даём шанс API вернуть дефолтные значения.
-            // Если понадобятся — подставим после первого успешного вызова.
+        'SelectionCriteria' => new stdClass(),
+        'FieldNames'        => ['Login', 'ClientId', 'Type', 'Archived'],
+        'Page'              => [
+            'Limit'  => min(10000, max(1, $limit)),
+            'Offset' => max(0, $offset),
         ],
-        // 'FieldNames' => ['ClientLogin', 'ClientId'], // намеренно не задаём
     ],
 ];
 

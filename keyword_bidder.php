@@ -14,9 +14,11 @@
 
 require_once __DIR__ . '/YandexDirectAPI.php';
 require_once __DIR__ . '/api_helpers.php';
+require_once __DIR__ . '/direct_account.php';
 
-$config  = require __DIR__ . '/config.php';
-$token   = $config['yandex_direct']['token'] ?? null;
+$config       = require __DIR__ . '/config.php';
+$token        = $config['yandex_direct']['token'] ?? null;
+$clientLogin  = direct_resolve_client_login($config);
 $logFile = __DIR__ . '/bids_log_' . date('Y-m') . '.txt';
 
 // Только POST
@@ -43,7 +45,7 @@ if ($value <= 0) {
     exit;
 }
 
-$directBids = new YandexDirectBids($token, null, false);
+$directBids = new YandexDirectBids($token, $clientLogin ?: null, false);
 
 // Получаем текущую ставку и метаданные для лога
 $oldBid      = null;
@@ -62,7 +64,7 @@ try {
         }
     }
 
-    $kwApi       = new KeywordsAPI($token);
+    $kwApi       = new KeywordsAPI($token, $clientLogin ?: null);
     $kwTexts     = $kwApi->getTexts([$keywordId]);
     $keywordText = $kwTexts[$keywordId] ?? null;
 } catch (\Throwable $e) {

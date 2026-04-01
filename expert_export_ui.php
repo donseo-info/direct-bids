@@ -2,10 +2,13 @@
 
 require_once __DIR__ . '/YandexDirectAPI.php';
 require_once __DIR__ . '/api_helpers.php';
+require_once __DIR__ . '/direct_account.php';
 
 // ====== НАСТРОЙКИ ======
-$config = require __DIR__ . '/config.php';
-$token  = $config['yandex_direct']['token'] ?? null;
+$config       = require __DIR__ . '/config.php';
+$token        = $config['yandex_direct']['token'] ?? null;
+$clientLogin  = direct_resolve_client_login($config);
+$cacheSuffix  = $clientLogin ? preg_replace('/[^a-zA-Z0-9_-]/', '_', $clientLogin) : 'default';
 
 // ID кампании из GET-параметра (?campaign_id=XXXXX)
 $campaignId = isset($_GET['campaign_id']) ? (int)$_GET['campaign_id'] : 0;
@@ -16,7 +19,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     if ($cid > 0) {
         header('Content-Type: application/json; charset=utf-8');
         $text = trim($_POST['text'] ?? '');
-        $notesFile = __DIR__ . "/campaign_{$cid}_notes.json";
+        $notesFile = __DIR__ . "/campaign_{$cid}_notes_{$cacheSuffix}.json";
         $data = ['entries' => []];
         if (file_exists($notesFile)) {
             $data = json_decode(file_get_contents($notesFile), true) ?: $data;
@@ -52,6 +55,12 @@ if (!$campaignId) {
         <div class="card-body p-4">
             <h5 class="mb-1">Панель ставок</h5>
             <p class="text-muted small mb-3">Яндекс Директ — управление ставками</p>
+            <?php if ($clientLogin): ?>
+                <p class="small mb-2">Аккаунт (Client-Login): <strong><?= htmlspecialchars($clientLogin, ENT_QUOTES, 'UTF-8') ?></strong>
+                    · <a href="account_select.php">Сменить</a></p>
+            <?php else: ?>
+                <p class="small text-warning mb-2"><a href="account_select.php">Выберите аккаунт</a> для MCC или задайте client_login в config.</p>
+            <?php endif; ?>
             <form method="get" action="">
                 <div class="mb-3">
                     <label for="campaign_id" class="form-label">ID кампании</label>
@@ -71,7 +80,7 @@ if (!$campaignId) {
 $saveToFile = true;
 
 // Имя файла для сохранения (в папке stat)
-$jsonFile = __DIR__ . "/campaign_{$campaignId}_bids_ui.json";
+$jsonFile = __DIR__ . "/campaign_{$campaignId}_bids_ui_{$cacheSuffix}.json";
 
 // =======================
 
@@ -102,11 +111,15 @@ try {
     curl_setopt($ch, CURLOPT_URL, $url);
     curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
     curl_setopt($ch, CURLOPT_POST, true);
-    curl_setopt($ch, CURLOPT_HTTPHEADER, [
+    $h = [
         'Authorization: Bearer ' . $token,
         'Content-Type: application/json; charset=utf-8',
-        'Accept-Language: ru'
-    ]);
+        'Accept-Language: ru',
+    ];
+    if ($clientLogin) {
+        $h[] = 'Client-Login: ' . $clientLogin;
+    }
+    curl_setopt($ch, CURLOPT_HTTPHEADER, $h);
     curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($requestBody, JSON_UNESCAPED_UNICODE));
     curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
 
@@ -121,7 +134,7 @@ try {
     // игнорируем ошибки имени кампании
 }
 
-$api = new YandexDirectBids($token, null, false);
+$api = new YandexDirectBids($token, $clientLogin ?: null, false);
 
 $resultRows = [];
 
@@ -150,7 +163,7 @@ if ($doSync || !file_exists($jsonFile)) {
     }
 
     // 2. Получаем тексты ключевых слов
-    $kwApi = new KeywordsAPI($token);
+    $kwApi = new KeywordsAPI($token, $clientLogin ?: null);
     $keywordTexts = $kwApi->getTexts($keywordIds);
 
     // 3. Получаем аукцион по трафику (KeywordBids.get)
@@ -246,13 +259,13 @@ foreach ($resultRows as $row) {
 ksort($groups);
 
 // Получаем названия групп объявлений
-$adGroupApi = new AdGroupsAPI($token);
+$adGroupApi = new AdGroupsAPI($token, $clientLogin ?: null);
 $adGroupNames = $adGroupApi->getNames(array_keys($groups));
 
 // 5. Сохранение в JSON (кеш уже сохранён выше при синхронизации)
 // 6. Загрузка заметок кампании
 $campaignNotes = ['entries' => []];
-$notesFile = __DIR__ . "/campaign_{$campaignId}_notes.json";
+$notesFile = __DIR__ . "/campaign_{$campaignId}_notes_{$cacheSuffix}.json";
 if (file_exists($notesFile)) {
     $campaignNotes = json_decode(file_get_contents($notesFile), true) ?: $campaignNotes;
 }
@@ -328,6 +341,10 @@ header('Content-Type: text/html; charset=utf-8');
                                 <?php echo $campaignName ? htmlspecialchars($campaignName, ENT_QUOTES, 'UTF-8') : 'Кампания'; ?>
                             </div>
                             <div class="text-muted-small">ID: <?php echo htmlspecialchars($campaignId, ENT_QUOTES, 'UTF-8'); ?></div>
+                            <?php if ($clientLogin): ?>
+                                <div class="text-muted-small">Аккаунт: <span class="text-dark"><?php echo htmlspecialchars($clientLogin, ENT_QUOTES, 'UTF-8'); ?></span>
+                                    · <a href="account_select.php?campaign_id=<?php echo (int)$campaignId; ?>">Сменить</a></div>
+                            <?php endif; ?>
                             <?php if ($lastSyncTime): ?>
                                 <div class="text-muted-small">Последняя синхронизация: <?php echo htmlspecialchars($lastSyncTime, ENT_QUOTES, 'UTF-8'); ?></div>
                             <?php endif; ?>

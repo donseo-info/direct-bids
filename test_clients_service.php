@@ -11,8 +11,8 @@
  *  - HTML: test_clients_service.php
  *
  * Опционально:
- *  - задайте env YANDEX_DIRECT_CLIENT_LOGIN="login_который_хотим_подменить"
- *    чтобы отправить заголовок Client-Login для запроса.
+ *  - env YANDEX_DIRECT_CLIENT_LOGIN — подставить заголовок Client-Login.
+ *  - Веб: ?no_client_login=1 — принудительно без Client-Login (даже если в config задан client_login).
  */
 
 $isCli = PHP_SAPI === 'cli';
@@ -42,6 +42,9 @@ if (!$token) {
 $endpoint = 'https://api.direct.yandex.com/json/v5/clients';
 
 $clientLoginOverride = getenv('YANDEX_DIRECT_CLIENT_LOGIN') ?: $configClientLogin;
+if (!$isCli && isset($_GET['no_client_login']) && (string)$_GET['no_client_login'] === '1') {
+    $clientLoginOverride = null;
+}
 
 $requestBody = [
     'method' => 'get',
@@ -136,6 +139,11 @@ header('Content-Type: text/html; charset=utf-8');
 <body class="p-3">
 <div class="container-fluid">
     <h4 class="mb-3">Clients.get — тест</h4>
+
+    <p class="small mb-2">
+        <a href="?no_client_login=1" class="btn btn-sm btn-primary">Без Client-Login</a>
+        <a href="?" class="btn btn-sm btn-outline-secondary">С client_login из config</a>
+    </p>
 
     <div class="alert alert-info">
         <div><strong>Endpoint:</strong> <span class="mono"><?= htmlspecialchars($endpoint, ENT_QUOTES, 'UTF-8') ?></span></div>
