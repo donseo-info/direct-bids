@@ -10,6 +10,32 @@ $token  = $config['yandex_direct']['token'] ?? null;
 // ID кампании из GET-параметра (?campaign_id=XXXXX)
 $campaignId = isset($_GET['campaign_id']) ? (int)$_GET['campaign_id'] : 0;
 
+// AJAX: сохранение заметок (POST с campaign_id)
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'save_notes') {
+    $cid = (int)($_POST['campaign_id'] ?? 0);
+    if ($cid > 0) {
+        header('Content-Type: application/json; charset=utf-8');
+        $text = trim($_POST['text'] ?? '');
+        $notesFile = __DIR__ . "/campaign_{$cid}_notes.json";
+        $data = ['entries' => []];
+        if (file_exists($notesFile)) {
+            $data = json_decode(file_get_contents($notesFile), true) ?: $data;
+        }
+        if (!isset($data['entries'])) {
+            $data['entries'] = [];
+        }
+        if ($text !== '') {
+            $data['entries'][] = [
+                'text' => $text,
+                'created_at' => date('Y-m-d H:i:s')
+            ];
+            file_put_contents($notesFile, json_encode($data, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT));
+        }
+        echo json_encode(['ok' => true, 'entries' => $data['entries']]);
+        exit;
+    }
+}
+
 // Если ID не передан — показываем форму выбора кампании
 if (!$campaignId) {
     header('Content-Type: text/html; charset=utf-8');
@@ -224,7 +250,17 @@ $adGroupApi = new AdGroupsAPI($token);
 $adGroupNames = $adGroupApi->getNames(array_keys($groups));
 
 // 5. Сохранение в JSON (кеш уже сохранён выше при синхронизации)
-// 6. Вывод минималистичной панели на Bootstrap
+// 6. Загрузка заметок кампании
+$campaignNotes = ['entries' => []];
+$notesFile = __DIR__ . "/campaign_{$campaignId}_notes.json";
+if (file_exists($notesFile)) {
+    $campaignNotes = json_decode(file_get_contents($notesFile), true) ?: $campaignNotes;
+}
+if (!isset($campaignNotes['entries'])) {
+    $campaignNotes['entries'] = [];
+}
+
+// 7. Вывод минималистичной панели на Bootstrap
 header('Content-Type: text/html; charset=utf-8');
 ?>
 <!DOCTYPE html>
@@ -267,11 +303,21 @@ header('Content-Type: text/html; charset=utf-8');
         #clearSearchBtn {
             margin-top: 22px;
         }
+        .notes-history-list { max-height: 280px; overflow-y: auto; }
+        .notes-history-item {
+            background: #f8fafc;
+            border-left: 3px solid #f59e0b;
+            padding: 8px 12px;
+            margin-bottom: 8px;
+            border-radius: 0 4px 4px 0;
+            font-size: 12px;
+        }
+        .notes-history-item .notes-date { color: #94a3b8; font-size: 11px; }
     </style>
 </head>
 <body>
 <div class="page-wrapper">
-    <div class="page-content container-fluid py-3" data-campaign-id="<?php echo (int)$campaignId; ?>">
+    <div class="page-content container-fluid py-3" data-campaign-id="<?php echo (int)$campaignId; ?>" data-notes="<?php echo htmlspecialchars(json_encode($campaignNotes['entries'], JSON_UNESCAPED_UNICODE), ENT_QUOTES, 'UTF-8'); ?>">
     <div class="row">
         <div class="col-12">
             <div class="card">
@@ -302,6 +348,9 @@ header('Content-Type: text/html; charset=utf-8');
                                 💾 Сохранить все
                             </button>
                             <a href="#" id="exportTxtLink" class="btn btn-sm btn-outline-primary">Экспорт ключей (TXT)</a>
+                            <button type="button" id="notesBtn" class="btn btn-sm btn-outline-warning" data-bs-toggle="modal" data-bs-target="#notesModal" title="Заметки по кампании">
+                                📓 Заметки
+                            </button>
                             <button type="button" id="toggleAllGroupsBtn" class="btn btn-sm btn-outline-info">Свернуть все</button>
                             <button type="button" id="toggleSearchBtn" class="btn btn-sm btn-outline-success">
                                 🔍 Поиск
@@ -517,6 +566,38 @@ header('Content-Type: text/html; charset=utf-8');
                 <div class="modal-footer">
                     <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Отмена</button>
                     <button type="button" class="btn btn-sm btn-primary" id="massApplyBtn">Применить к видимым</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Модальное окно заметок (блокнот кампании) -->
+    <div class="modal fade" id="notesModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h6 class="modal-title">📓 Заметки по кампании</h6>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Закрыть"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="mb-3">
+                        <label for="notesTextarea" class="form-label text-muted-small">Добавить запись</label>
+                        <textarea id="notesTextarea" class="form-control" rows="4" placeholder="Опишите изменения, задачи или важные моменты по проекту..."></textarea>
+                        <button type="button" id="notesSaveBtn" class="btn btn-sm btn-primary mt-2">Сохранить запись</button>
+                    </div>
+                    <hr>
+                    <div class="notes-history-section">
+                        <label class="form-label text-muted-small mb-2">Хронология изменений</label>
+                        <div id="notesHistoryList" class="notes-history-list">
+                            <!-- Записи подставляются через JS -->
+                        </div>
+                        <div id="notesHistoryEmpty" class="text-muted small text-center py-3" style="display:none;">
+                            Пока нет записей. Добавьте первую заметку выше.
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Закрыть</button>
                 </div>
             </div>
         </div>
@@ -1399,6 +1480,96 @@ header('Content-Type: text/html; charset=utf-8');
                 );
             });
         });
+
+        // Блокнот заметок по кампании
+        const pageContent = document.querySelector('.page-content');
+        const notesModal = document.getElementById('notesModal');
+        const notesTextarea = document.getElementById('notesTextarea');
+        const notesSaveBtn = document.getElementById('notesSaveBtn');
+        const notesHistoryList = document.getElementById('notesHistoryList');
+        const notesHistoryEmpty = document.getElementById('notesHistoryEmpty');
+
+        function renderNotesHistory(entries) {
+            if (!notesHistoryList || !notesHistoryEmpty) return;
+            const list = Array.isArray(entries) ? entries : [];
+            if (list.length === 0) {
+                notesHistoryList.innerHTML = '';
+                notesHistoryEmpty.style.display = 'block';
+                return;
+            }
+            notesHistoryEmpty.style.display = 'none';
+            // Показываем от новых к старым
+            const sorted = [...list].reverse();
+            notesHistoryList.innerHTML = sorted.map(entry => {
+                const text = (entry.text || '').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br>');
+                const date = entry.created_at || '';
+                return `<div class="notes-history-item"><div class="notes-date">${date}</div><div>${text}</div></div>`;
+            }).join('');
+        }
+
+        if (pageContent) {
+            const notesJson = pageContent.getAttribute('data-notes');
+            if (notesJson) {
+                try {
+                    const entries = JSON.parse(notesJson);
+                    renderNotesHistory(entries);
+                } catch (e) { /* ignore */ }
+            }
+        }
+
+        if (notesModal) {
+            notesModal.addEventListener('show.bs.modal', function () {
+                if (pageContent) {
+                    const notesJson = pageContent.getAttribute('data-notes');
+                    if (notesJson) {
+                        try {
+                            renderNotesHistory(JSON.parse(notesJson));
+                        } catch (e) { /* ignore */ }
+                    }
+                }
+            });
+        }
+
+        if (notesSaveBtn && notesTextarea && pageContent) {
+            const campaignId = pageContent.getAttribute('data-campaign-id');
+            notesSaveBtn.addEventListener('click', function () {
+                const text = notesTextarea.value.trim();
+                if (!text) return;
+                if (!campaignId) return;
+
+                // Отправляем запрос
+                const formData = new FormData();
+                formData.append('action', 'save_notes');
+                formData.append('campaign_id', campaignId);
+                formData.append('text', text);
+
+                notesSaveBtn.disabled = true;
+                notesSaveBtn.textContent = 'Сохранение...';
+
+                fetch(window.location.pathname, {
+                    method: 'POST',
+                    body: formData
+                })
+                    .then(r => r.json())
+                    .then(data => {
+                        if (data && data.ok) {
+                            notesTextarea.value = '';
+                            pageContent.setAttribute('data-notes', JSON.stringify(data.entries || []));
+                            renderNotesHistory(data.entries || []);
+                            notesSaveBtn.textContent = 'Сохранено';
+                        } else {
+                            notesSaveBtn.textContent = 'Ошибка';
+                        }
+                    })
+                    .catch(() => {
+                        notesSaveBtn.textContent = 'Ошибка';
+                    })
+                    .finally(() => {
+                        notesSaveBtn.disabled = false;
+                        setTimeout(() => { notesSaveBtn.textContent = 'Сохранить запись'; }, 2000);
+                    });
+            });
+        }
 
         // Кнопки аукциона - открытие попапа с таблицей ставок
         const auctionModal = document.getElementById('auctionModal');
